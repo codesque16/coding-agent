@@ -1,0 +1,28 @@
+# Dockerfile for Sandbox Service
+# This is a simple HTTP wrapper around the Docker SDK for development
+# In production, this would be replaced by a Firecracker-based service
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy service code
+COPY . ./sandbox_service/
+
+# Create sandbox directories
+RUN mkdir -p /var/sandbox
+
+ENV PYTHONPATH=/app
+
+EXPOSE 8194
+
+CMD ["python", "-m", "sandbox_service.main"]

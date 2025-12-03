@@ -1,0 +1,126 @@
+# Docker Compose for local development
+# Provides the full stack for developing AI code generation apps
+
+version: '3.8'
+
+services:
+  # =============================================================
+  # PostgreSQL Database
+  # =============================================================
+  db:
+    image: postgres:15-alpine
+    container_name: codegen-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: codegen
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # =============================================================
+  # Redis (for caching and pub/sub)
+  # =============================================================
+  redis:
+    image: redis:7-alpine
+    container_name: codegen-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # =============================================================
+  # Sandbox Service (Docker-based for development)
+  # =============================================================
+  # This service manages sandboxes using Docker-in-Docker
+  # In production, this would be replaced by Firecracker on Linux
+  sandbox-service:
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.sandbox-service
+    container_name: sandbox-service
+    privileged: true  # Required for Docker-in-Docker
+    environment:
+      - SANDBOX_BACKEND=docker
+      - DOCKER_HOST=unix:///var/run/docker.sock
+      - PREVIEW_HOST=localhost
+      - LOG_LEVEL=debug
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - sandbox-data:/var/sandbox
+    ports:
+      - "8194:8194"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8194/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # =============================================================
+  # Backend API (Python FastAPI)
+  # =============================================================
+  backend:
+    build:
+      context: ../codegen-backend
+      dockerfile: Dockerfile
+    container_name: codegen-backend
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/codegen
+      - REDIS_URL=redis://redis:6379
+      - SANDBOX_BACKEND=docker
+      - SANDBOX_API_URL=http://sandbox-service:8194
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - SECRET_KEY=${SECRET_KEY:-development-secret-key}
+      - CORS_ORIGINS=http://localhost:3000,http://localhost:5173
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      sandbox-service:
+        condition: service_healthy
+    volumes:
+      - ../codegen-backend:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # =============================================================
+  # Frontend (React + Vite) - Development mode
+  # =============================================================
+  frontend:
+    build:
+      context: ../codegen-frontend
+      dockerfile: Dockerfile.dev
+    container_name: codegen-frontend
+    environment:
+      - VITE_API_URL=http://localhost:8000
+      - VITE_WS_URL=ws://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ../codegen-frontend:/app
+      - /app/node_modules
+    command: npm run dev -- --host 0.0.0.0
+
+volumes:
+  postgres-data:
+  redis-data:
+  sandbox-data:
+
+networks:
+  default:
+    name: codegen-network

@@ -1,0 +1,24 @@
+# Minimal docker-compose for testing sandbox service locally
+# Run with: docker-compose up -d
+
+version: '3.8'
+
+services:
+  sandbox-service:
+    build:
+      context: ./docker
+      dockerfile: Dockerfile.sandbox-service
+    container_name: sandbox-service
+    privileged: true
+    environment:
+      - PREVIEW_HOST=localhost
+      - LOG_LEVEL=debug
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "8194:8194"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8194/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3

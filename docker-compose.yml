@@ -1,0 +1,51 @@
+services:
+  sandbox:
+    build:
+      context: ./sandbox-service
+      dockerfile: Dockerfile.sandbox-service
+    ports:
+      - "8194:8194"
+    privileged: true
+    volumes:
+      - sandbox-data:/var/sandbox
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8194/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  backend:
+    build:
+      context: .
+      dockerfile: ./codegen-backend/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - SANDBOX_API_URL=http://sandbox:8194
+      - SANDBOX_BACKEND=docker
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - UV_LINK_MODE=copy
+      - PYTHONPATH=/app:/vibe_llm
+      - USE_VIBE_LLM=${USE_VIBE_LLM:-true}
+    depends_on:
+      - sandbox
+    volumes:
+      - ./codegen-backend:/app
+      - ./vibe_llm:/vibe_llm
+      - /app/.venv
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  frontend:
+    build:
+      context: ./codegen-frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  sandbox-data:
